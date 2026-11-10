@@ -8,6 +8,8 @@ All notable changes to this package are documented here. The format follows
 
 ### Added
 
+- `DepartmentList()` and `GetDepartment()` for the departments endpoints.
+- `CodeList()`, `GetCode()`, `AddCodes()`, `EditCode()` and `DeactivateCode()` for the discount codes endpoints.
 - Second constructor argument `$collaborators`, passed on to the provider, so an HTTP client can be injected
   the League way: `new Lockme($options, ['httpClient' => $client])`.
 - PHP CS Fixer and PHPStan (level max) configuration with `composer check` and `composer cs:fix` scripts.

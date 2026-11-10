@@ -276,6 +276,44 @@ $settings = [                  // Specific hour settings
 $result = $sdk->SetDateSettings($roomId, $date, $settings);
 ```
 
+### Get Departments
+
+```php
+$departments = $sdk->DepartmentList();
+$department = $sdk->GetDepartment(123);
+```
+
+### Discount Codes
+
+```php
+// List the codes of the partners the authorized user belongs to
+$codes = $sdk->CodeList();
+
+// Create 5 amount codes worth 50 PLN for two rooms, valid until the end of the year
+$created = $sdk->AddCodes([
+    'partner' => 42,               // Partner ID, one of the "partners" of getResourceOwner()
+    'rooms' => [123, 124],         // Rooms the codes are valid for
+    'value' => 50,                 // Amount, or percent when no currency is set
+    'currency' => 'PLN',           // Omit for a percent code
+    'valid' => '2026-12-31',       // Expiration date, omit for no expiration
+    'limit' => 1,                  // Uses per code, 0 for unlimited
+    'days' => [1, 2, 3, 4, 5],     // Weekdays the code is valid on, 1 - Monday, ..., 7 - Sunday
+    'code' => 'XMAS',              // Code text, prefixed with the partner's code prefix
+    'description' => 'Christmas',
+    'number' => 5,                 // Number of codes to create
+]);
+// $created is a list of the created codes, e.g. ['PFX-XMAS-1', 'PFX-XMAS-2', ...]
+
+// Code details with the bookings it counts as used
+$code = $sdk->GetCode('PFX-XMAS-1');
+
+// Change the expiration, limit, description, days or active state
+$code = $sdk->EditCode('PFX-XMAS-1', ['valid' => '2027-01-31', 'limit' => 2]);
+
+// Deactivate a code, e.g. once the voucher behind it was used elsewhere
+$sdk->DeactivateCode('PFX-XMAS-1');
+```
+
 ## Available Methods
 
 - `getAuthorizationUrl(array $scopes, ?array &$session)`: Get the authorization URL for OAuth2 flow
@@ -301,6 +339,13 @@ $result = $sdk->SetDateSettings($roomId, $date, $settings);
 - `RemoveDateSettings(int $roomId, DateTimeInterface $date)`: Remove custom settings for a specific date
 - `GetDaySettings(int $roomId, int $day)`: Get settings for a specific day of the week
 - `SetDaySettings(int $roomId, int $day, array $settings)`: Set settings for a specific day of the week
+- `DepartmentList()`: Get list of departments
+- `GetDepartment(int $departmentId)`: Get department details
+- `CodeList()`: Get list of discount codes
+- `GetCode(string $code)`: Get discount code details with the bookings it counts as used
+- `AddCodes(array $data)`: Create discount codes, returns the created codes
+- `EditCode(string $code, array $data)`: Change a discount code
+- `DeactivateCode(string $code)`: Deactivate a discount code
 
 ## Development
 

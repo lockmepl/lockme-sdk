@@ -515,6 +515,108 @@ class Lockme
     }
 
     /**
+     * Lists the departments the token gives access to.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws IdentityProviderException
+     */
+    public function DepartmentList(AccessToken|string|null $accessToken = null): array
+    {
+        return $this->requestList('GET', '/departments', $accessToken);
+    }
+
+    /**
+     * Gets the department details.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws IdentityProviderException
+     */
+    public function GetDepartment(int $departmentId, AccessToken|string|null $accessToken = null): array
+    {
+        return $this->requestArray('GET', "/department/$departmentId", $accessToken);
+    }
+
+    /**
+     * Lists the discount codes of the partners the authorized user belongs to.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws IdentityProviderException
+     */
+    public function CodeList(AccessToken|string|null $accessToken = null): array
+    {
+        return $this->requestList('GET', '/codes', $accessToken);
+    }
+
+    /**
+     * Gets the discount code details together with the bookings it counts as used.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws IdentityProviderException
+     */
+    public function GetCode(string $code, AccessToken|string|null $accessToken = null): array
+    {
+        return $this->requestArray('GET', '/codes/' . rawurlencode($code), $accessToken);
+    }
+
+    /**
+     * Creates discount codes.
+     *
+     * @param array<string, mixed> $data Code data: `partner`, `rooms`, `value`, `currency` (amount code when set,
+     *                                   percent code otherwise), `valid` (Y-m-d), `limit`, `days`, `code`,
+     *                                   `description` and `number` of codes to create
+     *
+     * @return list<string> The created codes
+     *
+     * @throws IdentityProviderException
+     */
+    public function AddCodes(array $data, AccessToken|string|null $accessToken = null): array
+    {
+        $codes = $this->requestArray('PUT', '/codes', $accessToken, $data)['codes'] ?? null;
+        if (!is_array($codes) || !array_is_list($codes)) {
+            throw self::unexpected('PUT', '/codes', 'an object with a list of codes', $codes);
+        }
+        foreach ($codes as $code) {
+            if (!is_string($code)) {
+                throw self::unexpected('PUT', '/codes', 'an object with a list of codes', $codes);
+            }
+        }
+
+        /** @var list<string> $list */
+        $list = $codes;
+
+        return $list;
+    }
+
+    /**
+     * Changes a discount code. A field left out keeps its current value.
+     *
+     * @param array<string, mixed> $data Code data: `valid` (Y-m-d, null removes the expiration), `limit`,
+     *                                   `description`, `days` or `active`
+     *
+     * @return array<string, mixed> The updated code
+     *
+     * @throws IdentityProviderException
+     */
+    public function EditCode(string $code, array $data, AccessToken|string|null $accessToken = null): array
+    {
+        return $this->requestArray('POST', '/codes/' . rawurlencode($code), $accessToken, $data);
+    }
+
+    /**
+     * Deactivates a discount code. The code is kept, so that the bookings it was used for keep it.
+     *
+     * @throws IdentityProviderException
+     */
+    public function DeactivateCode(string $code, AccessToken|string|null $accessToken = null): bool
+    {
+        return $this->requestBool('DELETE', '/codes/' . rawurlencode($code), $accessToken);
+    }
+
+    /**
      * @return array<string, mixed>
      *
      * @throws UnexpectedValueException When the API does not answer with a JSON object

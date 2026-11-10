@@ -25,6 +25,7 @@ All notable changes to this package are documented here. The format follows
   when the API answers with something else than the method promises.
 - The API calls throw `RuntimeException` when no access token is given and none is loaded, instead of sending
   an empty bearer token.
+- The API calls throw `InvalidArgumentException` when the data cannot be JSON encoded, instead of `JsonException`.
 - `refreshToken()` throws `RuntimeException` when there is no token to refresh.
 - `loadAccessToken()` releases the refresh lock when the refresh throws.
 - `loadAccessToken()` and `setDefaultAccessToken()` throw `RuntimeException` (with the cause as the previous

@@ -119,6 +119,7 @@ class Lockme
      *
      * @throws RuntimeException          When the state does not match
      * @throws IdentityProviderException When the API refuses the code
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function getTokenForCode(string $code, string $state, ?string $sessionState = null): AccessToken
     {
@@ -143,6 +144,7 @@ class Lockme
      *
      * @throws RuntimeException          When there is no token to refresh
      * @throws IdentityProviderException When the API refuses the refresh token
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function refreshToken(?AccessToken $accessToken = null): AccessToken
     {
@@ -158,6 +160,7 @@ class Lockme
      *
      * @throws RuntimeException          When the token cannot be parsed
      * @throws IdentityProviderException When the API refuses the refresh token
+     * @throws GuzzleException           When the request cannot be sent
      *
      * @deprecated use loadAccessToken() to avoid race conditions on token refreshing
      */
@@ -183,6 +186,7 @@ class Lockme
      *
      * @throws RuntimeException          When the loaded token cannot be parsed
      * @throws IdentityProviderException When the API refuses the refresh token
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function loadAccessToken(callable $load, ?callable $save = null): AccessToken
     {
@@ -213,7 +217,8 @@ class Lockme
      *
      * @param array<string, mixed> $params
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     private function fetchToken(string $grant, array $params): AccessToken
     {
@@ -270,7 +275,8 @@ class Lockme
      *
      * @return string "OK"
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function Test(AccessToken|string|null $accessToken = null): string
     {
@@ -282,7 +288,8 @@ class Lockme
      *
      * @return list<array<string, mixed>>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function RoomList(AccessToken|string|null $accessToken = null): array
     {
@@ -294,7 +301,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetRoom(int $roomId, AccessToken|string|null $accessToken = null): array
     {
@@ -308,7 +316,8 @@ class Lockme
      *
      * @return array<string, mixed> The updated room
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function EditRoom(int $roomId, array $data, AccessToken|string|null $accessToken = null): array
     {
@@ -322,7 +331,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function Reservation(int $roomId, string|int $id, AccessToken|string|null $accessToken = null): array
     {
@@ -337,7 +347,8 @@ class Lockme
      * @return int ID of the new booking
      *
      * @throws RuntimeException          When `roomid`, `date` or `hour` is missing
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function AddReservation(array $data, AccessToken|string|null $accessToken = null): int
     {
@@ -360,7 +371,8 @@ class Lockme
      *
      * @param string|int $id Booking ID, or `ext/{id}` for the external ID set via the API
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function DeleteReservation(int $roomId, string|int $id, AccessToken|string|null $accessToken = null): bool
     {
@@ -375,7 +387,8 @@ class Lockme
      *
      * @return array<string, mixed> The updated booking
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function EditReservation(int $roomId, string|int $id, array $data, AccessToken|string|null $accessToken = null): array
     {
@@ -390,7 +403,8 @@ class Lockme
      *
      * @return array<string, mixed> The moved booking
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function MoveReservation(int $roomId, string|int $id, array $data, AccessToken|string|null $accessToken = null): array
     {
@@ -402,7 +416,8 @@ class Lockme
      *
      * @return list<array<string, mixed>>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetReservations(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
@@ -413,7 +428,8 @@ class Lockme
      * Gets the user the access token belongs to.
      *
      * @throws RuntimeException          When there is no access token
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function getResourceOwner(AccessToken|string|null $accessToken = null): ResourceOwnerInterface
     {
@@ -430,7 +446,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetMessage(int $messageId, AccessToken|string|null $accessToken = null): array
     {
@@ -440,7 +457,8 @@ class Lockme
     /**
      * Marks the callback message as read.
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function MarkMessageRead(int $messageId, AccessToken|string|null $accessToken = null): bool
     {
@@ -452,7 +470,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetDateSettings(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
@@ -466,7 +485,8 @@ class Lockme
      *
      * @return array<string, mixed> The updated settings
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function SetDateSettings(int $roomId, DateTimeInterface $date, array $settings, AccessToken|string|null $accessToken = null): array
     {
@@ -478,7 +498,8 @@ class Lockme
      *
      * @return array<string, mixed> `['action' => 'deleted']`, or `['action' => 'none']` when there were none
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function RemoveDateSettings(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
@@ -492,7 +513,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetDaySettings(int $roomId, int $day, AccessToken|string|null $accessToken = null): array
     {
@@ -507,7 +529,8 @@ class Lockme
      *
      * @return array<string, mixed> The updated settings
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function SetDaySettings(int $roomId, int $day, array $settings, AccessToken|string|null $accessToken = null): array
     {
@@ -519,7 +542,8 @@ class Lockme
      *
      * @return list<array<string, mixed>>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function DepartmentList(AccessToken|string|null $accessToken = null): array
     {
@@ -531,7 +555,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetDepartment(int $departmentId, AccessToken|string|null $accessToken = null): array
     {
@@ -543,7 +568,8 @@ class Lockme
      *
      * @return list<array<string, mixed>>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function CodeList(AccessToken|string|null $accessToken = null): array
     {
@@ -555,7 +581,8 @@ class Lockme
      *
      * @return array<string, mixed>
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function GetCode(string $code, AccessToken|string|null $accessToken = null): array
     {
@@ -571,7 +598,8 @@ class Lockme
      *
      * @return list<string> The created codes
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function AddCodes(array $data, AccessToken|string|null $accessToken = null): array
     {
@@ -599,7 +627,8 @@ class Lockme
      *
      * @return array<string, mixed> The updated code
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function EditCode(string $code, array $data, AccessToken|string|null $accessToken = null): array
     {
@@ -609,7 +638,8 @@ class Lockme
     /**
      * Deactivates a discount code. The code is kept, so that the bookings it was used for keep it.
      *
-     * @throws IdentityProviderException
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
      */
     public function DeactivateCode(string $code, AccessToken|string|null $accessToken = null): bool
     {
@@ -619,7 +649,9 @@ class Lockme
     /**
      * @return array<string, mixed>
      *
-     * @throws UnexpectedValueException When the API does not answer with a JSON object
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the API does not answer with a JSON object
      */
     private function requestArray(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): array
     {
@@ -637,11 +669,13 @@ class Lockme
     /**
      * @return list<array<string, mixed>>
      *
-     * @throws UnexpectedValueException When the API does not answer with a JSON array of objects
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the API does not answer with a JSON array of objects
      */
-    private function requestList(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): array
+    private function requestList(string $method, string $url, AccessToken|string|null $accessToken): array
     {
-        $result = $this->request($method, $url, $accessToken, $body);
+        $result = $this->request($method, $url, $accessToken);
         if (!is_array($result) || !array_is_list($result)) {
             throw self::unexpected($method, $url, 'a list', $result);
         }
@@ -658,7 +692,9 @@ class Lockme
     }
 
     /**
-     * @throws UnexpectedValueException When the API does not answer with a JSON integer
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the API does not answer with a JSON integer
      */
     private function requestInt(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): int
     {
@@ -671,11 +707,13 @@ class Lockme
     }
 
     /**
-     * @throws UnexpectedValueException When the API does not answer with a JSON boolean
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the API does not answer with a JSON boolean
      */
-    private function requestBool(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): bool
+    private function requestBool(string $method, string $url, AccessToken|string|null $accessToken): bool
     {
-        $result = $this->request($method, $url, $accessToken, $body);
+        $result = $this->request($method, $url, $accessToken);
         if (!is_bool($result)) {
             throw self::unexpected($method, $url, 'a boolean', $result);
         }
@@ -684,11 +722,13 @@ class Lockme
     }
 
     /**
-     * @throws UnexpectedValueException When the API does not answer with a JSON string
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the API does not answer with a JSON string
      */
-    private function requestString(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): string
+    private function requestString(string $method, string $url, AccessToken|string|null $accessToken): string
     {
-        $result = $this->request($method, $url, $accessToken, $body);
+        $result = $this->request($method, $url, $accessToken);
         if (!is_string($result)) {
             throw self::unexpected($method, $url, 'a string', $result);
         }
@@ -700,14 +740,18 @@ class Lockme
      * Executes an authenticated API request and returns the parsed response body.
      *
      * @throws RuntimeException          When there is no access token
+     * @throws InvalidArgumentException  When the body cannot be JSON encoded
      * @throws IdentityProviderException When the API refuses the request
      * @throws GuzzleException           When the request cannot be sent
      * @throws UnexpectedValueException  When the response body is not valid JSON
-     * @throws JsonException             When the body cannot be JSON encoded
      */
     private function request(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): mixed
     {
-        return $this->provider->executeRequest($method, $url, $this->token($accessToken), $body);
+        try {
+            return $this->provider->executeRequest($method, $url, $this->token($accessToken), $body);
+        } catch (JsonException $e) {
+            throw new InvalidArgumentException('The request body cannot be JSON encoded: ' . $e->getMessage(), 0, $e);
+        }
     }
 
     /**

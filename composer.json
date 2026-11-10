@@ -2,22 +2,42 @@
     "name": "lustmored/lockme-sdk",
     "description": "LockMe SDK",
     "type": "library",
+    "license": "GPL-3.0-or-later",
     "require": {
         "php": ">=8.2.0",
-        "lustmored/oauth2-lockme": "^1.4.0",
         "ext-json": "*",
-        "symfony/lock": "^6.0|^7.0|^8.0"
+        "league/oauth2-client": "^2.2",
+        "lustmored/oauth2-lockme": "^1.6.0",
+        "symfony/lock": "^6.0 || ^7.0 || ^8.0"
     },
-    "license": "GPL-3.0-or-later",
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.70",
+        "phpstan/phpstan": "^2.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Lockme\\SDK\\": "src/"
+        }
+    },
     "authors": [
         {
             "name": "Jakub Caban",
             "email": "kuba@lock.me"
         }
     ],
-    "autoload": {
-        "psr-4": {
-            "Lockme\\SDK\\": "src/"
+    "config": {
+        "sort-packages": true,
+        "platform": {
+            "php": "8.2.0"
         }
+    },
+    "scripts": {
+        "cs": "php-cs-fixer fix --dry-run --diff",
+        "cs:fix": "php-cs-fixer fix",
+        "stan": "phpstan analyse",
+        "check": [
+            "@cs",
+            "@stan"
+        ]
     }
 }

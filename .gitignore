@@ -3,3 +3,4 @@ vendor/
 .idea
 test.php
 token.json
+.php-cs-fixer.cache

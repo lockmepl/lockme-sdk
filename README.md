@@ -6,9 +6,13 @@ For comprehensive API documentation, please visit [https://apidoc.lock.me/](http
 
 ## Requirements
 
-- PHP 7.2 or higher
-- ext-json
-- Composer
+PHP 8.2 or newer is required.
+
+This package depends on:
+- [lustmored/oauth2-lockme](https://github.com/lockmepl/oauth2-lockme) (^1.6.0), the LockMe OAuth2 provider
+- [league/oauth2-client](https://github.com/thephpleague/oauth2-client) (^2.2)
+- [symfony/lock](https://symfony.com/doc/current/components/lock.html) (^6.0 || ^7.0 || ^8.0)
+- PHP ext-json
 
 ## Installation
 
@@ -30,8 +34,25 @@ $sdk = new Lockme([
     "clientSecret" => "YOUR_CLIENT_SECRET",
     "redirectUri" => 'YOUR_REDIRECT_URI',
     // Optional: Custom API domain (defaults to https://api.lock.me)
-    "apiDomain" => 'https://api.lock.me'
+    "apiDomain" => 'https://api.lock.me',
+    // Optional: API version (defaults to the provider's default, currently v2.7)
+    "version" => 'v2.7',
+    // Optional: default scopes (defaults to ['rooms_manage'])
+    "scopes" => ['rooms_manage'],
+    // Optional: directory of the lock files guarding the token refresh, when semaphores are not available
+    "tmp_dir" => sys_get_temp_dir(),
 ]);
+```
+
+The options are passed on to the [LockMe OAuth2 provider](https://github.com/lockmepl/oauth2-lockme), so every
+option of the provider (e.g. `ignoreSslErrors`, `proxy`, `timeout`) works here too. A ready provider can be
+supplied as the `provider` option instead.
+
+The second constructor argument takes the collaborators of the provider, e.g. `['httpClient' => $client]` to
+supply your own HTTP client:
+
+```php
+$sdk = new Lockme($options, ['httpClient' => $client]);
 ```
 
 ## Authentication
@@ -83,6 +104,51 @@ try {
     echo 'Error: ' . $e->getMessage();
 }
 ```
+
+Every API call takes an optional access token as its last argument; without one the token loaded above is used.
+A `RuntimeException` is thrown when there is neither.
+
+## Error Handling
+
+Every refusal of the API is thrown as a subclass of
+`Lockme\OAuth2\Client\Provider\Exception\LockmeIdentityProviderException` (itself a
+`League\OAuth2\Client\Provider\Exception\IdentityProviderException`), chosen by the HTTP status of the
+response. The message carries the API's description of the error and the code the HTTP status.
+
+| Status | Exception |
+|---|---|
+| 400 | `BadRequestException` |
+| 401 | `UnauthorizedException` |
+| 403 | `ForbiddenException` |
+| 404 | `NotFoundException` |
+| 409 | `ConflictException` |
+| 422 | `UnprocessableEntityException` |
+| other 4xx | `ClientErrorException` (base of all the above) |
+| 5xx | `ServerErrorException` |
+
+```php
+use Lockme\OAuth2\Client\Provider\Exception\ConflictException;
+use Lockme\OAuth2\Client\Provider\Exception\LockmeIdentityProviderException;
+use Lockme\OAuth2\Client\Provider\Exception\NotFoundException;
+
+try {
+    $reservationId = $sdk->AddReservation($data);
+} catch (NotFoundException $e) {
+    // The room does not exist or is not accessible
+} catch (ConflictException $e) {
+    // The hour was booked meanwhile
+} catch (LockmeIdentityProviderException $e) {
+    // Any other refusal; getCode() is the HTTP status, getResponseBody() the raw body
+    echo 'Error: ' . $e->getMessage();
+}
+```
+
+Up to API version 2.6 the API reports every refusal with status 500, so `ServerErrorException` is all you get
+there. Since version 2.7 (the default) the status tells what went wrong, see the
+[API documentation](https://apidoc.lock.me/).
+
+An `UnexpectedValueException` is thrown when the API answers with a body of a different shape than the method
+promises (e.g. not a JSON object).
 
 ## API Usage Examples
 
@@ -212,28 +278,36 @@ $result = $sdk->SetDateSettings($roomId, $date, $settings);
 
 ## Available Methods
 
-- `getAuthorizationUrl(array $scopes)`: Get the authorization URL for OAuth2 flow
-- `getTokenForCode(string $code, string $state)`: Exchange authorization code for access token
+- `getAuthorizationUrl(array $scopes, ?array &$session)`: Get the authorization URL for OAuth2 flow
+- `getTokenForCode(string $code, string $state, ?string $sessionState)`: Exchange authorization code for access token
 - `refreshToken(?AccessToken $accessToken)`: Refresh an access token
-- `setDefaultAccessToken($token)`: Set the default access token for API calls
+- `setDefaultAccessToken($token)`: Set the default access token for API calls (deprecated, use `loadAccessToken()`)
 - `loadAccessToken(callable $load, ?callable $save)`: Load and optionally set up saving of access token
+- `getResourceOwner()`: Get the user the access token belongs to
 - `Test()`: Test the API connection
 - `RoomList()`: Get list of rooms
 - `GetRoom(int $roomId)`: Get room details
 - `EditRoom(int $roomId, array $data)`: Update room details (`calendarMargin` only)
-- `Reservation(int $roomId, string $id)`: Get booking details
+- `Reservation(int $roomId, string|int $id)`: Get booking details
 - `AddReservation(array $data)`: Create a new booking
-- `DeleteReservation(int $roomId, string $id)`: Delete a booking
-- `EditReservation(int $roomId, string $id, array $data)`: Edit a booking
-- `MoveReservation(int $roomId, string $id, array $data)`: Move a booking
-- `GetReservations(int $roomId, DateTime $date)`: Get bookings for a room on a specific date
+- `DeleteReservation(int $roomId, string|int $id)`: Delete a booking
+- `EditReservation(int $roomId, string|int $id, array $data)`: Edit a booking
+- `MoveReservation(int $roomId, string|int $id, array $data)`: Move a booking
+- `GetReservations(int $roomId, DateTimeInterface $date)`: Get bookings for a room on a specific date
 - `GetMessage(int $messageId)`: Get a message
 - `MarkMessageRead(int $messageId)`: Mark a message as read
-- `GetDateSettings(int $roomId, DateTime $date)`: Get settings for a specific date
-- `SetDateSettings(int $roomId, DateTime $date, array $settings)`: Set settings for a specific date
-- `RemoveDateSettings(int $roomId, DateTime $date)`: Remove custom settings for a specific date
+- `GetDateSettings(int $roomId, DateTimeInterface $date)`: Get settings for a specific date
+- `SetDateSettings(int $roomId, DateTimeInterface $date, array $settings)`: Set settings for a specific date
+- `RemoveDateSettings(int $roomId, DateTimeInterface $date)`: Remove custom settings for a specific date
 - `GetDaySettings(int $roomId, int $day)`: Get settings for a specific day of the week
 - `SetDaySettings(int $roomId, int $day, array $settings)`: Set settings for a specific day of the week
+
+## Development
+
+```
+composer check   # php-cs-fixer (dry run) and phpstan
+composer cs:fix  # apply the code style
+```
 
 ## License
 

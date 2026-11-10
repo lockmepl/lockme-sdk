@@ -1,64 +1,101 @@
 <?php
+
+declare(strict_types=1);
+
 namespace Lockme\SDK;
 
-use DateTime;
-use Exception;
-use League\OAuth2\Client\Provider\AbstractProvider;
+use DateTimeInterface;
+use GuzzleHttp\Exception\GuzzleException;
+use InvalidArgumentException;
+use JsonException;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\ResourceOwnerInterface;
 use League\OAuth2\Client\Token\AccessToken;
 use Lockme\OAuth2\Client\Provider\Lockme as LockmeProvider;
 use RuntimeException;
 use Symfony\Component\Lock\BlockingStoreInterface;
-use Symfony\Component\Lock\Exception\InvalidArgumentException;
+use Symfony\Component\Lock\Exception\InvalidArgumentException as LockInvalidArgumentException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Lock\Store\SemaphoreStore;
-use function is_callable;
+use UnexpectedValueException;
+
+use function is_array;
+use function is_bool;
+use function is_int;
+use function is_string;
+use function sprintf;
+
+use const FILTER_VALIDATE_INT;
+use const JSON_THROW_ON_ERROR;
 
 /**
- * Lockme SDK object
+ * LockMe SDK: authentication against the LockMe API and typed calls to its endpoints.
+ *
+ * The API calls use the access token given to them, falling back to the one loaded with
+ * {@see loadAccessToken()} or obtained with {@see getTokenForCode()}. Every refusal of the API is thrown as
+ * a subclass of {@see \Lockme\OAuth2\Client\Provider\Exception\LockmeIdentityProviderException}, chosen by
+ * the HTTP status of the response.
  */
 class Lockme
 {
-    /**
-     * OAuth2 provider
-     */
-    private AbstractProvider $provider;
+    private const STATE_SESSION_KEY = 'oauth2_lockme_state';
+    private const REFRESH_LOCK = 'lockme-refresh-token';
 
-    private LockFactory $lockFactory;
+    private readonly LockmeProvider $provider;
+
+    private readonly LockFactory $lockFactory;
 
     private ?AccessToken $accessToken = null;
 
     /**
-     * Object constructor
-     * @param array $options  Options for Lockme Provider
+     * Besides the options of {@see LockmeProvider} the SDK accepts:
+     *  - `provider`: a ready {@see LockmeProvider} to use instead of building one from the options
+     *  - `tmp_dir`: directory of the lock files guarding the token refresh, when semaphores are not available
+     *
+     * `scopes` defaults to `['rooms_manage']`.
+     *
+     * @param array<string, mixed> $options       Options for the LockMe provider
+     * @param array<string, mixed> $collaborators Collaborators of the provider, e.g. `['httpClient' => $client]`
      */
-    public function __construct(array $options = [])
+    public function __construct(array $options = [], array $collaborators = [])
     {
         if (!isset($options['scopes'])) {
             $options['scopes'] = ['rooms_manage'];
         }
 
-        $this->provider = $options['provider'] ?? new LockmeProvider($options);
+        $provider = $options['provider'] ?? null;
+        if (null !== $provider && !$provider instanceof LockmeProvider) {
+            throw new InvalidArgumentException(sprintf('The "provider" option must be an instance of %s.', LockmeProvider::class));
+        }
+
+        $this->provider = $provider ?? new LockmeProvider($options, $collaborators);
         $this->lockFactory = new LockFactory($this->lockStore($options));
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     private function lockStore(array $options = []): BlockingStoreInterface
     {
         try {
             return new SemaphoreStore();
-        } catch (InvalidArgumentException) {
-            // Semaphore is not supported
+        } catch (LockInvalidArgumentException) {
+            // Semaphores are not supported on this platform
         }
 
-        return new FlockStore($options['tmp_dir'] ?? sys_get_temp_dir());
+        $tmpDir = $options['tmp_dir'] ?? null;
+
+        return new FlockStore(is_string($tmpDir) ? $tmpDir : sys_get_temp_dir());
     }
 
     /**
-     * Generate authorization URL
-     * @param  array  $scopes Array of requested scopes
-     * @return string         Redirect URL
+     * Generates the authorization URL to redirect the user to and stores the state in the session.
+     *
+     * @param list<string>      $scopes  Requested scopes, the default scopes when empty
+     * @param array<mixed>|null $session Session to keep the state in, `$_SESSION` when null
+     *
+     * @return string Redirect URL
      */
     public function getAuthorizationUrl(array $scopes = [], ?array &$session = null): string
     {
@@ -66,332 +103,521 @@ class Lockme
             $session = &$_SESSION;
         }
         $authorizationUrl = $this->provider->getAuthorizationUrl([
-            'scope' => implode(' ', $scopes)
+            'scope' => implode(' ', $scopes),
         ]);
-        $session['oauth2_lockme_state'] = $this->provider->getState();
+        $session[self::STATE_SESSION_KEY] = $this->provider->getState();
+
         return $authorizationUrl;
     }
 
     /**
-     * Get Access token from AuthCode
-     * @param  string  $code  AuthCode
-     * @param  string  $state  State code
-     * @return AccessToken       Access Token
-     * @throws Exception
+     * Exchanges the authorization code for an access token and keeps it as the default token.
+     *
+     * @param string      $code         Authorization code
+     * @param string      $state        State received with the code
+     * @param string|null $sessionState State stored by {@see getAuthorizationUrl()}, read from `$_SESSION` when null
+     *
+     * @throws RuntimeException          When the state does not match
+     * @throws IdentityProviderException When the API refuses the code
      */
     public function getTokenForCode(string $code, string $state, ?string $sessionState = null): AccessToken
     {
-        $sessionState ??= $_SESSION['oauth2_lockme_state'] ?? null;
-        if (session_id() && isset($_SESSION['oauth2_lockme_state'])) {
-            unset($_SESSION['oauth2_lockme_state']);
+        if (null === $sessionState) {
+            $stored = $_SESSION[self::STATE_SESSION_KEY] ?? null;
+            $sessionState = is_string($stored) ? $stored : null;
+        }
+        if ('' !== session_id() && isset($_SESSION[self::STATE_SESSION_KEY])) {
+            unset($_SESSION[self::STATE_SESSION_KEY]);
         }
         if ($state !== $sessionState) {
-            throw new RuntimeException("Wrong state");
+            throw new RuntimeException('Wrong state');
         }
 
-        $this->accessToken = $this->provider->getAccessToken('authorization_code', [
-            'code' => $code
-        ]);
-
-        return $this->accessToken;
+        return $this->fetchToken('authorization_code', ['code' => $code]);
     }
 
     /**
-     * Refresh access token
-     * @param  AccessToken|null  $accessToken  Access token
-     * @return AccessToken        Refreshed token
-     * @throws IdentityProviderException
+     * Refreshes the access token and keeps the new one as the default token.
+     *
+     * @param AccessToken|null $accessToken Token to refresh, the default token when null
+     *
+     * @throws RuntimeException          When there is no token to refresh
+     * @throws IdentityProviderException When the API refuses the refresh token
      */
     public function refreshToken(?AccessToken $accessToken = null): AccessToken
     {
-        $accessToken = $accessToken ?: $this->accessToken;
-        $this->accessToken = $this->provider->getAccessToken('refresh_token', [
-            'refresh_token' => $accessToken->getRefreshToken()
-        ]);
-        return $this->accessToken;
+        $accessToken ??= $this->accessToken ?? throw new RuntimeException('No access token to refresh');
+
+        return $this->fetchToken('refresh_token', ['refresh_token' => $accessToken->getRefreshToken()]);
     }
 
     /**
-     * Create default access token
-     * @param string|AccessToken $token Default access token
-     * @return AccessToken
-     * @throws Exception
-     * @deprecated use loadAccessToken to solve race conditions on token refreshing
+     * Sets the default access token, refreshing it when it has expired.
+     *
+     * @param string|AccessToken $token Access token, or its JSON representation
+     *
+     * @throws RuntimeException          When the token cannot be parsed
+     * @throws IdentityProviderException When the API refuses the refresh token
+     *
+     * @deprecated use loadAccessToken() to avoid race conditions on token refreshing
      */
     public function setDefaultAccessToken(string|AccessToken $token): AccessToken
     {
-        if (is_string($token)) {
-            $this->accessToken = new AccessToken(json_decode($token, true));
-        } elseif ($token instanceof AccessToken) {
-            $this->accessToken = $token;
-        }
+        $this->accessToken = $this->parseToken($token);
 
         if ($this->accessToken->hasExpired()) {
-            $this->refreshToken();
+            return $this->refreshToken();
         }
+
         return $this->accessToken;
     }
 
-    private function reloadToken(callable $load): void
-    {
-        $token = $load();
-        if (is_string($token)) {
-            $this->accessToken = new AccessToken(json_decode($token, true));
-        } elseif ($token instanceof AccessToken) {
-            $this->accessToken = $token;
-        } else {
-            throw new RuntimeException("Incorrect access token");
-        }
-    }
-
     /**
-     * @throws Exception
+     * Loads the default access token and refreshes it when it has expired.
+     *
+     * The refresh is guarded by a lock, and the token is loaded again once the lock is acquired, so that
+     * concurrent processes refresh the token once. The refreshed token is handed to `$save`.
+     *
+     * @param callable(): (string|AccessToken) $load Returns the stored token, or its JSON representation
+     * @param callable(AccessToken): void|null $save Stores the refreshed token
+     *
+     * @throws RuntimeException          When the loaded token cannot be parsed
+     * @throws IdentityProviderException When the API refuses the refresh token
      */
     public function loadAccessToken(callable $load, ?callable $save = null): AccessToken
     {
-        $this->reloadToken($load);
+        $token = $this->reloadToken($load);
 
-        if($this->accessToken->hasExpired()) {
-            $lock = $this->lockFactory->createLock('lockme-refresh-token');
+        if ($token->hasExpired()) {
+            $lock = $this->lockFactory->createLock(self::REFRESH_LOCK);
             $lock->acquire(true);
-            $this->reloadToken($load);
+            try {
+                $token = $this->reloadToken($load);
 
-            if($this->accessToken->hasExpired()) {
-                $this->refreshToken();
-                if (is_callable($save)) {
-                    $save($this->accessToken);
+                if ($token->hasExpired()) {
+                    $token = $this->refreshToken();
+                    if (null !== $save) {
+                        $save($token);
+                    }
                 }
+            } finally {
+                $lock->release();
             }
-            $lock->release();
         }
 
-        return $this->accessToken;
+        return $token;
     }
 
     /**
-     * Send message to /test endpoint
+     * Obtains a token from the API and keeps it as the default token.
+     *
+     * @param array<string, mixed> $params
+     *
+     * @throws IdentityProviderException
+     */
+    private function fetchToken(string $grant, array $params): AccessToken
+    {
+        $token = $this->provider->getAccessToken($grant, $params);
+        if (!$token instanceof AccessToken) {
+            throw new UnexpectedValueException(sprintf('Expected %s from the provider, got %s', AccessToken::class, get_debug_type($token)));
+        }
+
+        return $this->accessToken = $token;
+    }
+
+    /**
+     * @param callable(): mixed $load
+     *
+     * @throws RuntimeException When the loaded token cannot be parsed
+     */
+    private function reloadToken(callable $load): AccessToken
+    {
+        $token = $load();
+        if (!is_string($token) && !$token instanceof AccessToken) {
+            throw new RuntimeException('Incorrect access token');
+        }
+
+        return $this->accessToken = $this->parseToken($token);
+    }
+
+    /**
+     * @throws RuntimeException When the JSON representation cannot be parsed
+     */
+    private function parseToken(string|AccessToken $token): AccessToken
+    {
+        if ($token instanceof AccessToken) {
+            return $token;
+        }
+
+        try {
+            $options = json_decode($token, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw new RuntimeException('Incorrect access token', 0, $e);
+        }
+        if (!is_array($options)) {
+            throw new RuntimeException('Incorrect access token');
+        }
+
+        try {
+            return new AccessToken($options);
+        } catch (InvalidArgumentException $e) {
+            throw new RuntimeException('Incorrect access token', 0, $e);
+        }
+    }
+
+    /**
+     * Calls the /test endpoint.
+     *
+     * @return string "OK"
      *
      * @throws IdentityProviderException
      */
     public function Test(AccessToken|string|null $accessToken = null): string
     {
-        return $this->provider->executeRequest("GET", "/test", $accessToken ?: $this->accessToken);
+        return $this->requestString('GET', '/test', $accessToken);
     }
 
     /**
-     * Get list of available rooms
+     * Lists the rooms the token gives access to.
+     *
+     * @return list<array<string, mixed>>
      *
      * @throws IdentityProviderException
      */
     public function RoomList(AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/rooms", $accessToken ?: $this->accessToken);
+        return $this->requestList('GET', '/rooms', $accessToken);
     }
 
     /**
-     * Get room details
-     * @param int $roomId Room ID
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Gets the room details.
+     *
+     * @return array<string, mixed>
+     *
      * @throws IdentityProviderException
      */
     public function GetRoom(int $roomId, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/room/$roomId", $accessToken ?: $this->accessToken);
+        return $this->requestArray('GET', "/room/$roomId", $accessToken);
     }
 
     /**
-     * Update room details
-     * @param int $roomId Room ID
-     * @param array $data Room data (currently only `calendarMargin`)
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Updates the room details.
+     *
+     * @param array<string, mixed> $data Room data (currently only `calendarMargin`)
+     *
+     * @return array<string, mixed> The updated room
+     *
      * @throws IdentityProviderException
      */
     public function EditRoom(int $roomId, array $data, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("POST", "/room/$roomId", $accessToken ?: $this->accessToken, $data);
+        return $this->requestArray('POST', "/room/$roomId", $accessToken, $data);
     }
 
     /**
-     * Get reservation data
-     * @param int $roomId Room ID
-     * @param string|int $id Booking ID
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Gets the booking details.
+     *
+     * @param string|int $id Booking ID, or `ext/{id}` for the external ID set via the API
+     *
+     * @return array<string, mixed>
+     *
      * @throws IdentityProviderException
      */
     public function Reservation(int $roomId, string|int $id, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/room/$roomId/reservation/$id", $accessToken ?: $this->accessToken);
+        return $this->requestArray('GET', "/room/$roomId/reservation/$id", $accessToken);
     }
 
     /**
-     * Add new reservation
-     * @param  array  $data  Reservation data
-     * @param  string|AccessToken|null  $accessToken  Access token
-     * @return int
-     * @throws Exception
+     * Adds a booking.
+     *
+     * @param array<string, mixed> $data Booking data with at least `roomid`, `date` (Y-m-d) and `hour` (H:i:s)
+     *
+     * @return int ID of the new booking
+     *
+     * @throws RuntimeException          When `roomid`, `date` or `hour` is missing
+     * @throws IdentityProviderException
      */
     public function AddReservation(array $data, AccessToken|string|null $accessToken = null): int
     {
-        if (!$data['roomid']) {
-            throw new RuntimeException("No room ID");
+        $roomId = filter_var($data['roomid'] ?? null, FILTER_VALIDATE_INT);
+        if (false === $roomId || $roomId <= 0) {
+            throw new RuntimeException('No room ID');
         }
-        if (!$data["date"]) {
-            throw new RuntimeException("No date");
+        if (empty($data['date'])) {
+            throw new RuntimeException('No date');
         }
-        if (!$data["hour"]) {
-            throw new RuntimeException("No hour");
+        if (empty($data['hour'])) {
+            throw new RuntimeException('No hour');
         }
-        return $this->provider->executeRequest("PUT", "/room/{$data['roomid']}/reservation", $accessToken ?: $this->accessToken, $data);
+
+        return $this->requestInt('PUT', "/room/$roomId/reservation", $accessToken, $data);
     }
 
     /**
-     * Delete reservation
-     * @param  int  $roomId  Room ID
-     * @param  string|int  $id  Reservation ID
-     * @param  string|AccessToken|null  $accessToken  Access token
-     * @return bool
+     * Deletes a booking.
+     *
+     * @param string|int $id Booking ID, or `ext/{id}` for the external ID set via the API
+     *
      * @throws IdentityProviderException
      */
     public function DeleteReservation(int $roomId, string|int $id, AccessToken|string|null $accessToken = null): bool
     {
-        return $this->provider->executeRequest("DELETE", "/room/$roomId/reservation/$id", $accessToken ?: $this->accessToken);
+        return $this->requestBool('DELETE', "/room/$roomId/reservation/$id", $accessToken);
     }
 
     /**
-     * Edit reservation
-     * @param  int  $roomId  Room ID
-     * @param  string|int  $id  Reservation ID
-     * @param  array  $data  Reservation data
-     * @param  string|AccessToken|null  $accessToken  Access token
-     * @return array
+     * Edits a booking.
+     *
+     * @param string|int           $id   Booking ID, or `ext/{id}` for the external ID set via the API
+     * @param array<string, mixed> $data Booking data
+     *
+     * @return array<string, mixed> The updated booking
+     *
      * @throws IdentityProviderException
      */
     public function EditReservation(int $roomId, string|int $id, array $data, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("POST", "/room/$roomId/reservation/$id", $accessToken ?: $this->accessToken, $data);
+        return $this->requestArray('POST', "/room/$roomId/reservation/$id", $accessToken, $data);
     }
 
     /**
-     * @param  int  $roomId  Room ID
-     * @param  string|int  $id  Reservation ID
-     * @param  array  $data  Move data - array with roomid, date (Y-m-d) and hour (H:i:s)
-     * @param  string|AccessToken|null  $accessToken  Access token
-     * @return array
+     * Moves a booking to another room, date or hour.
+     *
+     * @param string|int           $id   Booking ID, or `ext/{id}` for the external ID set via the API
+     * @param array<string, mixed> $data Move data: `roomid`, `date` (Y-m-d) and `hour` (H:i:s)
+     *
+     * @return array<string, mixed> The moved booking
+     *
      * @throws IdentityProviderException
      */
     public function MoveReservation(int $roomId, string|int $id, array $data, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("POST", "/room/$roomId/reservation/$id/move", $accessToken ?: $this->accessToken, $data);
+        return $this->requestArray('POST', "/room/$roomId/reservation/$id/move", $accessToken, $data);
     }
 
     /**
-     * @param  int  $roomId
-     * @param  DateTime  $date
-     * @param  string|AccessToken|null  $accessToken
-     * @return array
+     * Lists the bookings of the room on the given date.
+     *
+     * @return list<array<string, mixed>>
+     *
      * @throws IdentityProviderException
      */
-    public function GetReservations(int $roomId, DateTime $date, AccessToken|string|null $accessToken = null): array
+    public function GetReservations(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/room/$roomId/reservations/".$date->format("Y-m-d"), $accessToken ?: $this->accessToken);
+        return $this->requestList('GET', "/room/$roomId/reservations/" . $date->format('Y-m-d'), $accessToken);
     }
 
     /**
-     * Get resource owner
-     * @param  string|AccessToken|null $accessToken Access token
-     * @return ResourceOwnerInterface              Resource owner
+     * Gets the user the access token belongs to.
+     *
+     * @throws RuntimeException          When there is no access token
+     * @throws IdentityProviderException
      */
     public function getResourceOwner(AccessToken|string|null $accessToken = null): ResourceOwnerInterface
     {
-        return $this->provider->getResourceOwner($accessToken ?: $this->accessToken);
+        $token = $this->token($accessToken);
+        if (is_string($token)) {
+            $token = new AccessToken(['access_token' => $token]);
+        }
+
+        return $this->provider->getResourceOwner($token);
     }
 
     /**
-     * Get callback message details
-     * @param int $messageId Message ID
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Gets the callback message details.
+     *
+     * @return array<string, mixed>
+     *
      * @throws IdentityProviderException
      */
     public function GetMessage(int $messageId, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/message/$messageId", $accessToken ?: $this->accessToken);
+        return $this->requestArray('GET', "/message/$messageId", $accessToken);
     }
 
     /**
-     * Mark callback message as read
-     * @param int $messageId Message ID
-     * @param AccessToken|string|null $accessToken
-     * @return bool
+     * Marks the callback message as read.
+     *
      * @throws IdentityProviderException
      */
     public function MarkMessageRead(int $messageId, AccessToken|string|null $accessToken = null): bool
     {
-        return $this->provider->executeRequest("POST", "/message/$messageId", $accessToken ?: $this->accessToken);
+        return $this->requestBool('POST', "/message/$messageId", $accessToken);
     }
 
     /**
-     * @param int $roomId
-     * @param DateTime $date
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Gets the settings of the room on the given date.
+     *
+     * @return array<string, mixed>
+     *
      * @throws IdentityProviderException
      */
-    public function GetDateSettings(int $roomId, DateTime $date, AccessToken|string|null $accessToken = null): array
+    public function GetDateSettings(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/room/$roomId/date/".$date->format("Y-m-d"), $accessToken ?: $this->accessToken);
+        return $this->requestArray('GET', "/room/$roomId/date/" . $date->format('Y-m-d'), $accessToken);
     }
 
     /**
-     * @param int $roomId
-     * @param DateTime $date
-     * @param array $settings
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Sets the settings of the room on the given date.
+     *
+     * @param list<array<string, mixed>> $settings Hour settings, each with `hour` (H:i:s) and `pricers`
+     *
+     * @return array<string, mixed> The updated settings
+     *
      * @throws IdentityProviderException
      */
-    public function SetDateSettings(int $roomId, DateTime $date, array $settings, AccessToken|string|null $accessToken = null): array
+    public function SetDateSettings(int $roomId, DateTimeInterface $date, array $settings, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("POST", "/room/$roomId/date/".$date->format("Y-m-d"), $accessToken ?: $this->accessToken, $settings);
+        return $this->requestArray('POST', "/room/$roomId/date/" . $date->format('Y-m-d'), $accessToken, $settings);
     }
 
     /**
-     * @param int $roomId
-     * @param DateTime $date
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Removes the custom settings of the room on the given date, restoring the weekday settings.
+     *
+     * @return array<string, mixed> `['action' => 'deleted']`, or `['action' => 'none']` when there were none
+     *
      * @throws IdentityProviderException
      */
-    public function RemoveDateSettings(int $roomId, DateTime $date, AccessToken|string|null $accessToken = null): array
+    public function RemoveDateSettings(int $roomId, DateTimeInterface $date, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("DELETE", "/room/$roomId/date/".$date->format("Y-m-d"), $accessToken ?: $this->accessToken);
+        return $this->requestArray('DELETE', "/room/$roomId/date/" . $date->format('Y-m-d'), $accessToken);
     }
 
     /**
-     * @param int $roomId
+     * Gets the settings of the room on the given weekday.
+     *
      * @param int $day 0 - Monday, 1 - Tuesday, ..., 6 - Sunday
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     *
+     * @return array<string, mixed>
+     *
      * @throws IdentityProviderException
      */
     public function GetDaySettings(int $roomId, int $day, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("GET", "/room/$roomId/day/$day", $accessToken ?: $this->accessToken);
+        return $this->requestArray('GET', "/room/$roomId/day/$day", $accessToken);
     }
 
     /**
-     * @param int $roomId
-     * @param int $day 0 - Monday, 1 - Tuesday, ..., 6 - Sunday
-     * @param array $settings
-     * @param AccessToken|string|null $accessToken
-     * @return array
+     * Sets the settings of the room on the given weekday.
+     *
+     * @param int                        $day      0 - Monday, 1 - Tuesday, ..., 6 - Sunday
+     * @param list<array<string, mixed>> $settings Hour settings, each with `hour` (H:i:s) and `pricers`
+     *
+     * @return array<string, mixed> The updated settings
+     *
      * @throws IdentityProviderException
      */
     public function SetDaySettings(int $roomId, int $day, array $settings, AccessToken|string|null $accessToken = null): array
     {
-        return $this->provider->executeRequest("POST", "/room/$roomId/day/$day", $accessToken ?: $this->accessToken, $settings);
+        return $this->requestArray('POST', "/room/$roomId/day/$day", $accessToken, $settings);
+    }
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws UnexpectedValueException When the API does not answer with a JSON object
+     */
+    private function requestArray(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): array
+    {
+        $result = $this->request($method, $url, $accessToken, $body);
+        if (!is_array($result)) {
+            throw self::unexpected($method, $url, 'an object', $result);
+        }
+
+        /** @var array<string, mixed> $object */
+        $object = $result;
+
+        return $object;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     *
+     * @throws UnexpectedValueException When the API does not answer with a JSON array of objects
+     */
+    private function requestList(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): array
+    {
+        $result = $this->request($method, $url, $accessToken, $body);
+        if (!is_array($result) || !array_is_list($result)) {
+            throw self::unexpected($method, $url, 'a list', $result);
+        }
+        foreach ($result as $item) {
+            if (!is_array($item)) {
+                throw self::unexpected($method, $url, 'a list of objects', $result);
+            }
+        }
+
+        /** @var list<array<string, mixed>> $list */
+        $list = $result;
+
+        return $list;
+    }
+
+    /**
+     * @throws UnexpectedValueException When the API does not answer with a JSON integer
+     */
+    private function requestInt(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): int
+    {
+        $result = $this->request($method, $url, $accessToken, $body);
+        if (!is_int($result)) {
+            throw self::unexpected($method, $url, 'an integer', $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @throws UnexpectedValueException When the API does not answer with a JSON boolean
+     */
+    private function requestBool(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): bool
+    {
+        $result = $this->request($method, $url, $accessToken, $body);
+        if (!is_bool($result)) {
+            throw self::unexpected($method, $url, 'a boolean', $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @throws UnexpectedValueException When the API does not answer with a JSON string
+     */
+    private function requestString(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): string
+    {
+        $result = $this->request($method, $url, $accessToken, $body);
+        if (!is_string($result)) {
+            throw self::unexpected($method, $url, 'a string', $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Executes an authenticated API request and returns the parsed response body.
+     *
+     * @throws RuntimeException          When there is no access token
+     * @throws IdentityProviderException When the API refuses the request
+     * @throws GuzzleException           When the request cannot be sent
+     * @throws UnexpectedValueException  When the response body is not valid JSON
+     * @throws JsonException             When the body cannot be JSON encoded
+     */
+    private function request(string $method, string $url, AccessToken|string|null $accessToken, mixed $body = null): mixed
+    {
+        return $this->provider->executeRequest($method, $url, $this->token($accessToken), $body);
+    }
+
+    /**
+     * @throws RuntimeException When neither a token is given nor a default token is set
+     */
+    private function token(AccessToken|string|null $accessToken): AccessToken|string
+    {
+        return $accessToken ?: $this->accessToken ?? throw new RuntimeException('No access token');
+    }
+
+    private static function unexpected(string $method, string $url, string $expected, mixed $result): UnexpectedValueException
+    {
+        return new UnexpectedValueException(sprintf('Expected %s from %s %s, got %s', $expected, $method, $url, get_debug_type($result)));
     }
 }
